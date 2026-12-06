@@ -82,6 +82,7 @@ function passportPath(url: string): string {
 type StatusFilter = 'all' | 'issued' | 'awaiting'
 type SourceFilter = 'all' | 'online' | 'paper_import'
 type StoryFilter = 'all' | 'pending' | 'approved' | 'rejected'
+type CourseFilter = 'all' | typeof COURSES[number]
 type Flash = { kind: 'ok' | 'err'; text: string }
 
 const COLUMNS =
@@ -819,6 +820,13 @@ const STORY_FILTERS: { key: StoryFilter; label: string }[] = [
   { key: 'all', label: 'All' },
 ]
 
+// Course filter on the Students view: lets admins narrow the roster to
+// a specific programme without touching the search bar.
+const COURSE_FILTERS: { key: CourseFilter; label: string }[] = [
+  { key: 'all', label: 'All courses' },
+  ...COURSES.map((c) => ({ key: c as CourseFilter, label: c })),
+]
+
 function AdminApp({
   session,
   isFullAdmin,
@@ -835,6 +843,7 @@ function AdminApp({
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
+  const [courseFilter, setCourseFilter] = useState<CourseFilter>('all')
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersRef = useRef<HTMLDivElement | null>(null)
   const [page, setPage] = useState(1)
@@ -896,7 +905,7 @@ function AdminApp({
   }, [flash])
 
   const activeFilterCount =
-    (statusFilter !== 'all' ? 1 : 0) + (sourceFilter !== 'all' ? 1 : 0)
+    (statusFilter !== 'all' ? 1 : 0) + (sourceFilter !== 'all' ? 1 : 0) + (courseFilter !== 'all' ? 1 : 0)
 
   // Close the filter popover on outside click or Escape.
   useEffect(() => {
@@ -1311,8 +1320,11 @@ function AdminApp({
     if (view === 'students' && sourceFilter !== 'all') {
       out = out.filter((r) => (r.source ?? 'online') === sourceFilter)
     }
+    if (view === 'students' && courseFilter !== 'all') {
+      out = out.filter((r) => r.course === courseFilter)
+    }
     return out
-  }, [rows, view, statusFilter, sourceFilter])
+  }, [rows, view, statusFilter, sourceFilter, courseFilter])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -1330,7 +1342,7 @@ function AdminApp({
   // Reset to page 1 whenever the result set changes underneath us.
   useEffect(() => {
     setPage(1)
-  }, [query, view, statusFilter, sourceFilter])
+  }, [query, view, statusFilter, sourceFilter, courseFilter])
 
   useEffect(() => {
     if (page > pageCount) setPage(pageCount)
@@ -1355,6 +1367,8 @@ function AdminApp({
   const [exportScope, setExportScope] = useState<ExportScope>('current')
   const [exportFrom, setExportFrom] = useState('')
   const [exportTo, setExportTo] = useState('')
+  const [exportCourseFilter, setExportCourseFilter] = useState('all')
+  const [exportClassScheduleFilter, setExportClassScheduleFilter] = useState('all')
   const exportRef = useRef<HTMLDivElement | null>(null)
 
   // Close the export popover on outside click or Escape.
@@ -1393,8 +1407,14 @@ function AdminApp({
       const to = new Date(`${exportTo}T23:59:59.999`).getTime()
       out = out.filter((r) => r.created_at && toTime(r.created_at) <= to)
     }
+    if (exportCourseFilter !== 'all') {
+      out = out.filter((r) => r.course === exportCourseFilter)
+    }
+    if (exportClassScheduleFilter !== 'all') {
+      out = out.filter((r) => r.class_schedule === exportClassScheduleFilter)
+    }
     return out
-  }, [rows, filtered, exportScope, exportFrom, exportTo])
+  }, [rows, filtered, exportScope, exportFrom, exportTo, exportCourseFilter, exportClassScheduleFilter])
 
   const exportSuffix =
     exportScope === 'all'
@@ -1403,7 +1423,7 @@ function AdminApp({
         ? '-online'
         : exportScope === 'paper_import'
           ? '-paper-import'
-          : '-filtered'
+          : `-filtered${exportFrom || exportTo ? `_${exportFrom}_to_${exportTo}` : ''}${exportCourseFilter !== 'all' ? `-course_${exportCourseFilter}` : ''}${exportClassScheduleFilter !== 'all' ? `-schedule_${exportClassScheduleFilter}` : ''}`
 
   const exportCsv = useCallback(() => {
     if (exportRows.length === 0) return
@@ -1690,6 +1710,39 @@ function AdminApp({
                               Clear date range
                             </button>
                           )}
+                          <div className="admin__filtergroup">
+                            <span className="admin__filtergroup-label">Course</span>
+                            <div className="admin__chips">
+                              {['all', ...COURSES.map((c) => c.trim())].map((c) => (
+                                <button
+                                  key={c}
+                                  type="button"
+                                  aria-pressed={exportCourseFilter === c}
+                                  className={`admin__chip${exportCourseFilter === c ? ' is-active' : ''}`}
+                                  onClick={() => setExportCourseFilter(c)}
+                                >
+                                  {c}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="admin__filtergroup">
+                            <span className="admin__filtergroup-label">Class schedule</span>
+                            <div className="admin__chips">
+                              {['all', ...CLASS_SCHEDULES].map((s) => (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  aria-pressed={exportClassScheduleFilter === s}
+                                  className={`admin__chip${exportClassScheduleFilter === s ? ' is-active' : ''}`}
+                                  onClick={() => setExportClassScheduleFilter(s)}
+                                >
+                                  {s}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
                         </div>
 
                         <button
@@ -1746,20 +1799,32 @@ function AdminApp({
                         </button>
                       </span>
                     )}
-                    {sourceFilter !== 'all' && (
-                      <span className="admin__filters-tag">
-                        {SOURCE_FILTERS.find((f) => f.key === sourceFilter)?.label}
-                        <button
-                          type="button"
-                          aria-label="Clear source filter"
-                          onClick={() => setSourceFilter('all')}
-                        >
-                          <X size={11} />
-                        </button>
-                      </span>
-                    )}
-                  </span>
-                )}
+{sourceFilter !== 'all' && (
+                        <span className="admin__filters-tag">
+                          {SOURCE_FILTERS.find((f) => f.key === sourceFilter)?.label}
+                          <button
+                            type="button"
+                            aria-label="Clear source filter"
+                            onClick={() => setSourceFilter('all')}
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      )}
+                      {courseFilter !== 'all' && (
+                        <span className="admin__filters-tag">
+                          {courseFilter}
+                          <button
+                            type="button"
+                            aria-label="Clear course filter"
+                            onClick={() => setCourseFilter('all')}
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      )}
+                    </span>
+                  )}
 
                 {filtersOpen && (
                   <div className="admin__filterpop" role="dialog" aria-label="Student filters">
@@ -1781,36 +1846,55 @@ function AdminApp({
                       </div>
                     </div>
 
-                    <div className="admin__filtergroup">
-                      <span className="admin__filtergroup-label">Registration source</span>
-                      <div className="admin__chips" role="tablist">
-                        {SOURCE_FILTERS.map((f) => (
-                          <button
-                            key={f.key}
-                            type="button"
-                            role="tab"
-                            aria-selected={sourceFilter === f.key}
-                            className={`admin__chip${sourceFilter === f.key ? ' is-active' : ''}`}
-                            onClick={() => setSourceFilter(f.key)}
-                          >
-                            {f.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+<div className="admin__filtergroup">
+                       <span className="admin__filtergroup-label">Registration source</span>
+                       <div className="admin__chips" role="tablist">
+                         {SOURCE_FILTERS.map((f) => (
+                           <button
+                             key={f.key}
+                             type="button"
+                             role="tab"
+                             aria-selected={sourceFilter === f.key}
+                             className={`admin__chip${sourceFilter === f.key ? ' is-active' : ''}`}
+                             onClick={() => setSourceFilter(f.key)}
+                           >
+                             {f.label}
+                           </button>
+                         ))}
+                       </div>
+                     </div>
 
-                    {activeFilterCount > 0 && (
-                      <button
-                        type="button"
-                        className="admin__filterclear"
-                        onClick={() => {
-                          setStatusFilter('all')
-                          setSourceFilter('all')
-                        }}
-                      >
-                        Clear all filters
-                      </button>
-                    )}
+                     <div className="admin__filtergroup">
+                       <span className="admin__filtergroup-label">Course</span>
+                       <div className="admin__chips" role="tablist">
+                         {COURSE_FILTERS.map((f) => (
+                           <button
+                             key={f.key}
+                             type="button"
+                             role="tab"
+                             aria-selected={courseFilter === f.key}
+                             className={`admin__chip${courseFilter === f.key ? ' is-active' : ''}`}
+                             onClick={() => setCourseFilter(f.key)}
+                           >
+                             {f.label}
+                           </button>
+                         ))}
+                       </div>
+                     </div>
+
+                     {activeFilterCount > 0 && (
+                       <button
+                         type="button"
+                         className="admin__filterclear"
+                         onClick={() => {
+                           setStatusFilter('all')
+                           setSourceFilter('all')
+                           setCourseFilter('all')
+                         }}
+                       >
+                         Clear all filters
+                       </button>
+                     )}
                   </div>
                 )}
               </div>
